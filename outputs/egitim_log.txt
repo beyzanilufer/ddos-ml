@@ -1,0 +1,23 @@
+1) Veri yükleniyor...
+  Friday-WorkingHours-Afternoon-DDos.pcap_ISCX.csv: 225,745 satır
+  Wednesday-workingHours.pcap_ISCX.csv: 692,703 satır
+2) Temizleniyor...
+   801,495 satır, 66 özellik | sınıflar: {'benign(0)': 479736, 'dos_ddos(1)': 321759}
+3) Eğitim/test ayrımı...
+4) Referans model: Decision Tree...
+5) LightGBM...
+6) Çıktılar kaydediliyor...
+
+=== SONUÇ (test kümesi) ===
+decision_tree  acc=0.9992 prec=0.9988 rec=0.9993 f1=0.9990 yanlis_alarm=0.0827%
+lightgbm       acc=0.9996 prec=0.9994 rec=0.9997 f1=0.9995 yanlis_alarm=0.0396%
+
+Saldırı türü bazında (LightGBM):
+  BENIGN                 {'n': 143921, 'dogru_normal_orani': 0.999604}
+  DDoS                   {'n': 38610, 'yakalama_orani': 0.999896}
+  DoS GoldenEye          {'n': 3129, 'yakalama_orani': 1.0}
+  DoS Hulk               {'n': 51676, 'yakalama_orani': 0.999845}
+  DoS Slowhttptest       {'n': 1542, 'yakalama_orani': 0.994812}
+  DoS slowloris          {'n': 1571, 'yakalama_orani': 0.993635}
+
+Tüm çıktılar: outputs
