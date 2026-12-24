@@ -59,11 +59,11 @@ CIC-IDS2017'nin Çarşamba (DoS) ve Cuma öğleden sonra (DDoS) kayıtları kull
 pip install -r requirements.txt
 ```
 
-**Veri:** GitHub'ın dosya boyutu sınırı nedeniyle veri depoda yoktur.
-1. https://www.unb.ca/cic/datasets/ids-2017.html adresinden (ya da https://huggingface.co/datasets/bencorn/CICIDS2017 yedeğinden) `MachineLearningCSV.zip` indirilir.
-2. İçinden şu iki dosya `data/` klasörüne konur:
-   - `Wednesday-workingHours.pcap_ISCX.csv`
-   - `Friday-WorkingHours-Afternoon-DDos.pcap_ISCX.csv`
+**Veri:** CIC-IDS2017'nin kullanılan iki günü, sıkıştırılmış olarak `data/` klasöründe hazırdır. Ayrıca indirmeye gerek yoktur:
+- `Wednesday-workingHours.pcap_ISCX.csv.gz` (DoS: Hulk, GoldenEye, Slowloris, Slowhttptest)
+- `Friday-WorkingHours-Afternoon-DDos.pcap_ISCX.csv.gz` (DDoS)
+
+Kod `.csv.gz` dosyalarını doğrudan okur. Veri setinin tamamı https://www.unb.ca/cic/datasets/ids-2017.html adresindedir. Veri seti, Canadian Institute for Cybersecurity'nin yeniden dağıtıma izin veren koşullarıyla, kaynak gösterilerek paylaşılmıştır (Sharafaldin vd., ICISSP 2018).
 
 **Model eğitimi:**
 ```bash
@@ -73,7 +73,7 @@ python train.py --data ../data --out ../outputs
 
 **Canlı tespit demosu** (kayıtlı trafiği canlıymış gibi oynatır):
 ```bash
-python live_detect.py --model ../outputs/lgbm_model.joblib --replay ../data/Friday-WorkingHours-Afternoon-DDos.pcap_ISCX.csv
+python live_detect.py --model ../outputs/lgbm_model.joblib --replay ../data/Friday-WorkingHours-Afternoon-DDos.pcap_ISCX.csv.gz
 ```
 
 Windows'ta kısayol olarak `1_EGITIM.bat` ve `2_CANLI_DEMO.bat` dosyalarına çift tıklanabilir.
@@ -88,7 +88,7 @@ src/
   train.py         Veri temizliği, eğitim/test ayrımı, modeller, grafikler
   live_detect.py   Canlı/oynatma modunda tespit, alarm, isteğe bağlı iptables engelleme
 outputs/           Sonuç grafikleri, metrikler (results.json), sınıflandırma raporu
-data/              Veri seti (depoda yok, yukarıya bakınız)
+data/              CIC-IDS2017 Çarşamba ve Cuma (DDoS) kayıtları, .csv.gz
 ```
 
 ---

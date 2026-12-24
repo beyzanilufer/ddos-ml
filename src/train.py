@@ -34,7 +34,10 @@ from features import ID_COLS, canonicalize_columns, map_label
 
 
 def load(data_dir: str) -> pd.DataFrame:
-    files = sorted(glob.glob(os.path.join(data_dir, "*.csv")))
+    plain = glob.glob(os.path.join(data_dir, "*.csv"))
+    # Sıkıştırılmış (.csv.gz) dosyaları da oku; aynı dosyanın açılmış hali varsa iki kez okuma
+    gz = [g for g in glob.glob(os.path.join(data_dir, "*.csv.gz")) if g[:-3] not in plain]
+    files = sorted(plain + gz)
     if not files:
         raise SystemExit(f"'{data_dir}' klasöründe CSV bulunamadı.")
     parts = []

@@ -1,6 +1,8 @@
-# Veri seti (GitHub'ın 100 MB sınırını aşıyor, README'deki adresten indirilir)
+# Veri seti: yalnızca sıkıştırılmış CSV'ler (.csv.gz) depoya girer.
+# Açılmış CSV'ler ve ZIP GitHub'ın 100 MB sınırını aştığı için dışarıda kalır.
 data/*
 !data/.gitkeep
+!data/*.csv.gz
 *.zip
 *.pcap
 *.pcapng
