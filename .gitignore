@@ -6,6 +6,8 @@ data/*
 *.zip
 *.pcap
 *.pcapng
+# Istisna: kucuk ornek SYN flood kaydi depoya girsin (rapor delili)
+!mininet/syn_saldiri.pcap
 
 # Eğitilmiş model (train.py ile yeniden üretilir)
 *.joblib
