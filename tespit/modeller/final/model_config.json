@@ -1,0 +1,22 @@
+{
+    "model_name": "LightGBM",
+    "variant": "C",
+    "training_method": "class_balanced",
+    "threshold": 0.8,
+    "window_size": 5,
+    "features": [
+        "packet_count",
+        "byte_count",
+        "avg_packet_size",
+        "tcp_count",
+        "udp_count",
+        "syn_count",
+        "ack_count",
+        "tcp_ratio",
+        "udp_ratio",
+        "syn_ratio",
+        "ack_ratio"
+    ],
+    "source_experiment": "deney_4",
+    "threshold_experiment": "deney_5"
+}
