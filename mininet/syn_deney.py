@@ -1,16 +1,21 @@
 #!/usr/bin/env python3
-"""Kisi 2 - SYN flood deneyi.
+"""Kisi 2 - SYN flood deneyi (gercek saldirgan IP'leri ile).
 
 Uc durumu pes pese olcer ve karsilastirir:
   1) Saldiri yok  (normal durum)
   2) Saldiri var, savunma YOK  (SYN cookies kapali)
   3) Saldiri var, SYN cookies ACIK  (muhdahale)
 
-Her durumda: sunucudaki yarim baglanti sayisi (kuyruk), k1 kullanicisinin
-baglanti basari orani ve ortalama sayfa acilma suresi olculur.
+Saldirganlar GERCEK IP'leriyle (a1-a4) calisir; boylece hem IP engelleme
+olculebilir, hem DoS (1 saldirgan) / DDoS (4 saldirgan) ayrimi korunur.
+
+Not: Gercek IP'yle saldirinin tutmasi icin saldirganin kendi RST paketlerini
+dusuruyoruz. Yoksa saldirgan, web'in SYN-ACK'ine RST atar, web yarim baglantiyi
+hemen kapatir ve kuyruk dolmaz. (Bunu syn_saldiri.pcap kaydinda gormustuk.)
 
 Kullanim:
-  sudo python3 syn_deney.py
+  sudo python3 syn_deney.py            # DDoS: 4 saldirgan
+  sudo python3 syn_deney.py --dos      # DoS: tek saldirgan (a1)
 """
 import os
 import sys
@@ -57,25 +62,29 @@ def kuyruk(net):
 def savunma(net, acik):
     web = net["web"]
     web.cmd("sysctl -w net.ipv4.tcp_syncookies=%d" % (1 if acik else 0))
-    web.cmd("sysctl -w net.ipv4.tcp_max_syn_backlog=64")
-    web.cmd("sysctl -w net.core.somaxconn=64")
-    web.cmd("sysctl -w net.ipv4.conf.all.rp_filter=0")
-    web.cmd("sysctl -w net.ipv4.conf.default.rp_filter=0")
+    # Kucuk kuyruk: saldiri onu tamamen doldurur, savunma yoksa kullanici giremez.
+    web.cmd("sysctl -w net.ipv4.tcp_max_syn_backlog=16")
+    web.cmd("sysctl -w net.core.somaxconn=128")
 
 
-def saldiri_baslat(net):
+def saldiri_baslat(net, saldirganlar, interval_us):
     procs = []
-    for a in SALDIRGANLAR:
-        p = net[a].popen(
-            "/usr/sbin/hping3 -S --rand-source -p 80 --flood %s" % WEB, shell=True
-        )
+    for a in saldirganlar:
+        # Saldirgan kendi SYN-ACK'ine RST atmasin; RST'leri cikista dusur.
+        net[a].cmd("iptables -A OUTPUT -p tcp --tcp-flags RST RST -j DROP")
+        # --flood yerine kontrollu hiz: hatti tikamadan kuyrugu doldurmak icin.
+        # Boylece SYN cookies'in etkisi (kuyruk korumasi) net olculur.
+        p = net[a].popen("/usr/sbin/hping3 -S -p 80 -i u%d %s"
+                         % (interval_us, WEB), shell=True)
         procs.append(p)
     return procs
 
 
-def saldiri_durdur(net, procs):
-    for a in SALDIRGANLAR:
+def saldiri_durdur(net, saldirganlar, procs):
+    for a in saldirganlar:
         net[a].cmd("pkill -9 -f hping3")
+        net[a].cmd("iptables -D OUTPUT -p tcp --tcp-flags RST RST -j DROP "
+                   "2>/dev/null")
     for p in procs:
         try:
             p.kill()
@@ -84,55 +93,74 @@ def saldiri_durdur(net, procs):
     time.sleep(1)
 
 
-def senaryo(net, ad, saldiri, defans_acik):
+def _say(dump, isim):
+    """nstat ciktisindan bir sayacin degerini al."""
+    for satir in dump.splitlines():
+        p = satir.split()
+        if p and p[0] == isim:
+            try:
+                return int(p[1])
+            except ValueError:
+                return 0
+    return 0
+
+
+def senaryo(net, ad, saldiri, defans_acik, saldirganlar, interval_us):
     savunma(net, defans_acik)
+    web = net["web"]
     procs = []
     if saldiri:
-        procs = saldiri_baslat(net)
-        time.sleep(3)   # saldirinin oturmasi icin bekle
+        procs = saldiri_baslat(net, saldirganlar, interval_us)
+        time.sleep(2)   # saldiri otursun
+
+    web.cmd("nstat >/dev/null 2>&1")   # sayac baslangici
+    time.sleep(2)                      # olcum penceresi
     q = kuyruk(net) if saldiri else 0
+    dump = web.cmd("nstat 2>/dev/null")
+    dusen = _say(dump, "TcpExtTCPReqQFullDrop") + _say(dump, "TcpExtListenDrops")
+    cookie = _say(dump, "TcpExtSyncookiesSent")
+
     basari, toplam, ort = olcum(net)
     if saldiri:
-        saldiri_durdur(net, procs)
-    print("%-32s | kuyruk(yarim): %4d | basari: %2d/%d | ort sure: %6.0f ms"
-          % (ad, q, basari, toplam, ort * 1000), flush=True)
+        saldiri_durdur(net, saldirganlar, procs)
+    print("%-30s | kuyruk:%4d | dusen istek:%6d | cookie:%6d | basari:%2d/%d"
+          % (ad, q, dusen, cookie, basari, toplam), flush=True)
     time.sleep(2)
-
-
-
-def rp_filter_kapat(net):
-    """Yonlendiricilerin sahte-kaynakli paketleri dusurmesini engeller.
-    (conf.all yetmiyor; her arayuzde ayri ayri kapatmak gerekiyor.)"""
-    for ad in ("r1", "r2", "r3", "r4", "r5"):
-        r = net[ad]
-        r.cmd("sysctl -w net.ipv4.conf.all.rp_filter=0")
-        for i in r.intfNames():
-            if i and i != "lo":
-                r.cmd("sysctl -w net.ipv4.conf.%s.rp_filter=0" % i)
 
 
 def main():
     if os.geteuid():
         sys.exit("Basina sudo yaz: sudo python3 syn_deney.py")
+    dos = "--dos" in sys.argv
+    saldirganlar = ["a1"] if dos else SALDIRGANLAR
+
     print("Yarim kalmis eski ag temizleniyor...", flush=True)
     cleanup()
     print("Ag kuruluyor (10-20 sn surebilir)...", flush=True)
     net = agi_kur(kullanici=10, gecikme=False)
-    rp_filter_kapat(net)
-    # Sahte kaynakli adreslere giden SYN-ACK cevaplari, kapali agda
-    # "adres yok" (ICMP unreachable) uretmesin; sessizce dusurulsun ki
-    # yarim baglantilar kuyrukta biriksin (gercek internetteki gibi).
-    net["r4"].cmd("ip route add blackhole default 2>/dev/null")
-    net["r5"].cmd("sysctl -w net.ipv4.icmp_ratelimit=0 >/dev/null 2>&1")
+
+    # Isinma: ARP tablolari dolsun ki ilk saldiri paketleri dusmesin
+    for ad in saldirganlar + ["k1"]:
+        net[ad].cmd("ping -c1 -W2 %s >/dev/null 2>&1" % WEB)
+
+    # Toplam ~8000 SYN/sn: 64'luk kuyrugu doldurmaya yeter ama 10 Mbit hatti
+    # tikamaz. DoS/DDoS karsilastirmasinda toplam hiz esit kalsin diye hizi
+    # saldirgan sayisina boluyoruz.
+    TOPLAM_PPS = 8000
+    interval_us = int(1_000_000 / (TOPLAM_PPS / len(saldirganlar)))
+
     try:
-        print("\n==================== SYN FLOOD DENEYI ====================\n",
+        baslik = "DoS (1 saldirgan)" if dos else "DDoS (4 saldirgan)"
+        print("\n============ SYN FLOOD DENEYI - %s ============\n" % baslik,
               flush=True)
-        senaryo(net, "1) Saldiri YOK", saldiri=False, defans_acik=False)
-        senaryo(net, "2) Saldiri VAR, savunma YOK", saldiri=True, defans_acik=False)
-        senaryo(net, "3) Saldiri VAR, SYN cookies ACIK", saldiri=True, defans_acik=True)
+        senaryo(net, "1) Saldiri YOK", False, False, saldirganlar, interval_us)
+        senaryo(net, "2) Saldiri VAR, savunma YOK", True, False, saldirganlar, interval_us)
+        senaryo(net, "3) Saldiri VAR, SYN cookies ACIK", True, True, saldirganlar, interval_us)
         print("\nYorum:")
-        print(" - 2. satirda kuyruk dolmali ve basari dusmeli (saldiri ise yariyor).")
-        print(" - 3. satirda SYN cookies sayesinde kuyruk ~0, basari yuksek olmali.")
+        print(" - 2. satir (savunma yok): 'dusen istek' YUKSEK olmali. Yani")
+        print("   sunucu, kuyruk doldugu icin gelen baglanti isteklerini atiyor.")
+        print(" - 3. satir (SYN cookies): 'dusen istek' ~0, 'cookie' YUKSEK. Yani")
+        print("   sunucu istekleri atmak yerine cookie uretip hepsini karsiliyor.")
         print("\nBittiginde ag kendiliginden kapanir.", flush=True)
     finally:
         agi_kapat(net)
