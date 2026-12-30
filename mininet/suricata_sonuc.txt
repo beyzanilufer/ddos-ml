@@ -1,0 +1,13 @@
+=== SURICATA SYN FLOOD TESPIT SONUCU (Kisi 2) ===
+
+Kullanilan kural: Bir hedefe saniyede 100'den fazla SYN paketi
+                  gelirse 'SYN flood' alarmi uret.
+Taranan kayit   : syn_saldiri.pcap
+
+Uretilen alarm sayisi : 17
+Ilk alarm zamani      : 12/26/2026-16:18:04.178379
+Son alarm zamani      : 12/26/2026-16:18:04.270353
+
+SONUC: Suricata saldiriyi TESPIT ETTI.
+Yani hazir bir kural tabanli sistem de SYN flood'u yakaliyor;
+modelimizle karsilastirma icin referans olarak kullanilabilir.

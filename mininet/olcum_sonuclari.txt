@@ -1,0 +1,38 @@
+SYN FLOOD OLCUM SONUCLARI (Kisi 2)
+============================================================
+
+1-Saldiri yok
+    Gecikme (ms)      : 10.54
+    Paket kaybi (%)   : 0
+    Aktarim (Mbit/s)  : 9.4
+    Dusen istek       : 0
+    Basari            : 10/10
+
+2-DoS savunmasiz
+    Gecikme (ms)      : 10.16
+    Paket kaybi (%)   : 0
+    Aktarim (Mbit/s)  : 6.6
+    Dusen istek       : 19809
+    Basari            : 10/10
+
+3-DoS SYN cookies
+    Gecikme (ms)      : 10.2
+    Paket kaybi (%)   : 0
+    Aktarim (Mbit/s)  : 6.6
+    Dusen istek       : 0
+    Basari            : 10/10
+
+4-DDoS savunmasiz
+    Gecikme (ms)      : 10.15
+    Paket kaybi (%)   : 0
+    Aktarim (Mbit/s)  : 6.2
+    Dusen istek       : 22506
+    Basari            : 10/10
+
+5-DDoS SYN cookies
+    Gecikme (ms)      : 10.08
+    Paket kaybi (%)   : 0
+    Aktarim (Mbit/s)  : 6.6
+    Dusen istek       : 0
+    Basari            : 10/10
+

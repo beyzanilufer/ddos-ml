@@ -1,0 +1,6 @@
+Durum,Gecikme (ms),Paket kaybi (%),Aktarim (Mbit/s),Dusen istek,Basari
+1-Saldiri yok,10.54,0,9.4,0,10/10
+2-DoS savunmasiz,10.16,0,6.6,19809,10/10
+3-DoS SYN cookies,10.2,0,6.6,0,10/10
+4-DDoS savunmasiz,10.15,0,6.2,22506,10/10
+5-DDoS SYN cookies,10.08,0,6.6,0,10/10
