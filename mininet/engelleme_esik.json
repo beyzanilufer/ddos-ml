@@ -1,0 +1,11 @@
+{
+  "esik": 9,
+  "en_yuksek_normal": 3,
+  "pay": 3,
+  "pencere_sn": 5,
+  "kayitlar": {
+    "normal_20261230_165802/trafik.pcap": 2,
+    "normal_20261230_170015/trafik.pcap": 3,
+    "normal_20261230_170226/trafik.pcap": 2
+  }
+}
