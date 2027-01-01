@@ -63,6 +63,39 @@ k1 curl http://web.proje.test/
 exit
 ```
 
+## 6. Python ortamını kur (model için)
+
+Model kararıyla çalışan her şey (HTTP deneyi, canlı ekran) bu ortamı kullanır. Bir kez kurulur, `mininet` klasöründeyken:
+
+```
+python3 -m venv --system-site-packages ~/ddos-venv
+~/ddos-venv/bin/pip install -r ../requirements.txt
+```
+
+- **Neden ayrı ortam?** Ubuntu 24.04, `pip` ile sistem Python'una kütüphane kurmaya izin vermez.
+- **Neden `--system-site-packages`?** Mininet `apt` ile sistem Python'una kurulur; bu seçenek olmadan yeni ortam onu göremez.
+
+Bundan sonra model gerektiren komutlar `sudo python3` ile değil, `sudo ~/ddos-venv/bin/python` ile başlatılır.
+
+## 7. Canlı ekranla dene
+
+```
+sudo ~/ddos-venv/bin/python demo.py
+```
+
+Terminalde adres çıkınca Firefox'ta http://127.0.0.1:8899/izleme.html sayfasını aç. 120 saniye içinde normal trafik, saldırı, tespit ve engelleme sırayla görünür. Çıkmak için Ctrl-C.
+
+Bütün deney komutları: [README.md](README.md)
+
+## Sık görülen sorunlar
+
+| Belirti | Çözüm |
+|---|---|
+| `dpkt yok` veya `lightgbm yok` | `sudo python3` yerine `sudo ~/ddos-venv/bin/python` kullan |
+| `No module named 'mininet'` | Ortam `--system-site-packages` olmadan kurulmuş. `rm -r ~/ddos-venv` ile silip 6. adımı tekrarla |
+| `Address already in use` | Eski demo hâlâ açık; onun terminalinde Ctrl-C yap |
+| Ağ yarım kaldı, arayüz "zaten var" diyor | `sudo mn -c` |
+
 ## Ağın yapısı
 
 ```
