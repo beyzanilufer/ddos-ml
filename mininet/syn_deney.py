@@ -11,7 +11,7 @@ saldırının TCP SYN seli olması ve savunmanın IP engelleme değil SYN cookie
 
 --hiz N: bütün saldırganların TOPLAM saniyede en çok N SYN paketi. Saldırganlara
 eşit bölünür (4 saldırgan, --hiz 8000: her biri 2000), böylece DoS ile DDoS'ta
-yük aynı kalır.
+yük aynı kalır. Gerçekte gönderilen SYN hızı saldiri.json'a yazılır.
 
 --karar yok (varsayılan): SYN cookies KAPALI, kuyruk küçük; saldırı kuyruğu doldurur.
 --karar cookies: SYN cookies AÇIK; çekirdek yarım bağlantıyı kuyruğa koymadan karşılar.
@@ -24,6 +24,10 @@ Kullanımı:
 Kayıt kayitlar/ altına: trafik.pcap, istekler.csv (normal kullanıcılar),
 gecikme.csv, kuyruk.csv, asama_ozet.csv (ag_olcum.py), saldiri.json,
 syn_sayac.csv (sunucudaki SYN kuyruğu sayaçları) ve kayitlar/deneyler.csv'ye bir satır.
+
+NOT (sayaçlar): ReqQFullDrop ve ListenDrops AYRI yazılır, toplanmaz; ikisi zaman
+zaman aynı düşüşü sayabilir. ReqQFullDrop = SYN (istek) kuyruğu taşması;
+ListenDrops = dinleyen sokete düşen istek (SYN kuyruğu VEYA accept kuyruğu dolu).
 """
 import argparse
 import csv
@@ -44,7 +48,7 @@ HPING = "/usr/sbin/hping3"
 # Savunmasızken kuyruğun küçük olması saldırının kuyruğu doldurmasını sağlar.
 KUCUK_BACKLOG = 16
 SOMAXCONN = 128
-# İzlenen SYN kuyruğu sayaçları (nstat adları)
+# İzlenen SYN kuyruğu sayaçları (nstat adları) - AYRI tutulur, toplanmaz
 SAYAC_ADLARI = ("TcpExtTCPReqQFullDrop", "TcpExtListenDrops", "TcpExtSyncookiesSent")
 
 
@@ -67,6 +71,21 @@ def syn_sayaclari(net):
             except ValueError:
                 pass
     return sayac
+
+
+def tx_paket(net, saldirganlar):
+    """Saldırganların arayüzünden giden TOPLAM paket sayısı (gönderilen SYN ölçümü).
+    Saldırı penceresinde saldırgan neredeyse yalnızca SYN gönderdiği için bu fark
+    gerçekte gönderilen SYN'e çok yakındır."""
+    toplam = 0
+    for ad in saldirganlar:
+        intf = net[ad].defaultIntf()
+        out = net[ad].cmd("cat /sys/class/net/%s/statistics/tx_packets 2>/dev/null" % intf)
+        try:
+            toplam += int(out.strip().split()[-1])
+        except (ValueError, IndexError):
+            pass
+    return toplam
 
 
 def saldiri_baslat(net, saldirganlar, hedef_ip, toplam_hiz):
@@ -151,6 +170,7 @@ def main():
     net = ag.agi_kur(trafik.KULLANICI["normal"], not a.gecikmesiz)
     olcum = None
     sayac_basi = sayac_sonu = {}
+    tx_basi = tx_sonu = 0
     try:
         # ARP/yol ısınması: ilk paketler kaybolmasın
         for ad in saldirganlar + ["k1"]:
@@ -166,10 +186,12 @@ def main():
         time.sleep(max(0, basla + NORMAL_SURE - time.time()))
         print("  %d. sn: %s SYN saldırısı başladı" % (NORMAL_SURE, tur), flush=True)
         sayac_basi = syn_sayaclari(net)
+        tx_basi = tx_paket(net, saldirganlar)
         saldiri_ani = time.time()
         saldiri = saldiri_baslat(net, saldirganlar, hedef, a.hiz)
 
         time.sleep(max(0, saldiri_ani + SALDIRI_SURE - time.time()))
+        tx_sonu = tx_paket(net, saldirganlar)
         saldiri_durdur(net, saldirganlar, saldiri)
         sayac_sonu = syn_sayaclari(net)
         saldiri_sonu = time.time()
@@ -187,28 +209,35 @@ def main():
         ag.agi_kapat(net)
         trafik.sahibini_duzelt(ana)
 
-    # SYN kuyruğu sayaçları (savunmasızken dolar, cookies'te ~0)
+    # SYN kuyruğu sayaçları (AYRI yazılır, toplanmaz)
     fark = {k: sayac_sonu.get(k, 0) - sayac_basi.get(k, 0) for k in SAYAC_ADLARI}
-    dusen = fark["TcpExtTCPReqQFullDrop"] + fark["TcpExtListenDrops"]
+    reqq = fark["TcpExtTCPReqQFullDrop"]
+    listen = fark["TcpExtListenDrops"]
     cookie = fark["TcpExtSyncookiesSent"]
+    gonderilen = max(0, tx_sonu - tx_basi)
+    gercek_hiz = round(gonderilen / SALDIRI_SURE, 1)
+
     with open("%s/syn_sayac.csv" % klasor, "w", newline="") as f:
         yaz = csv.writer(f)
         yaz.writerow(["sayac", "deger"])
-        yaz.writerow(["dusen_istek", dusen])
+        yaz.writerow(["reqq_full_drop", reqq])      # SYN istek kuyrugu tasmasi
+        yaz.writerow(["listen_drops", listen])      # dinleyen sokete dusen istek
         yaz.writerow(["cookie_gonderilen", cookie])
-        for k in SAYAC_ADLARI:
-            yaz.writerow([k, fark[k]])
+        yaz.writerow(["gonderilen_syn", gonderilen])
+        yaz.writerow(["gercek_hiz_pps", gercek_hiz])
     with open("%s/saldiri.json" % klasor, "w") as f:
-        json.dump({"saldiri": "syn", "saldirgan": a.saldirgan, "istenen_hiz": a.hiz,
-                   "tohum": a.tohum, "karar": a.karar,
-                   "dusen_istek": dusen, "cookie_gonderilen": cookie}, f, indent=2)
+        json.dump({"saldiri": "syn", "saldirgan": a.saldirgan, "karar": a.karar,
+                   "tohum": a.tohum, "istenen_hiz": a.hiz, "gercek_hiz_pps": gercek_hiz,
+                   "gonderilen_syn": gonderilen,
+                   "reqq_full_drop": reqq, "listen_drops": listen,
+                   "cookie_gonderilen": cookie}, f, indent=2)
 
     asamalar = [("normal", 0, NORMAL_SURE),
                 ("saldırı", NORMAL_SURE, NORMAL_SURE + SALDIRI_SURE),
                 ("toparlanma", NORMAL_SURE + SALDIRI_SURE, sure)]
     asama_ozeti(istekler, asamalar)
-    print("\nSYN kuyruğu (saldırı aşaması): düşen istek = %d, gönderilen cookie = %d"
-          % (dusen, cookie))
+    print("\nSYN kuyruğu (saldırı): ReqQFullDrop=%d  ListenDrops=%d  cookie=%d" % (reqq, listen, cookie))
+    print("Gönderilen SYN: %d  (gerçek hız ~%.0f pps, istenen %d)" % (gonderilen, gercek_hiz, a.hiz))
     olcum.ozetle(basla, asamalar)
     trafik.sahibini_duzelt(ana)
     boy = os.path.getsize("%s/trafik.pcap" % klasor) / 1e6
