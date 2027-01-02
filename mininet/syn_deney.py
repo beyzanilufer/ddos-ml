@@ -48,6 +48,8 @@ HPING = "/usr/sbin/hping3"
 # Savunmasızken kuyruğun küçük olması saldırının kuyruğu doldurmasını sağlar.
 KUCUK_BACKLOG = 16
 SOMAXCONN = 128
+# Gönderilen SYN istenenin bu oranının altındaysa kayıt geçersizdir
+EN_AZ_ORAN = 0.5
 # İzlenen SYN kuyruğu sayaçları (nstat adları) - AYRI tutulur, toplanmaz
 SAYAC_ADLARI = ("TcpExtTCPReqQFullDrop", "TcpExtListenDrops", "TcpExtSyncookiesSent")
 
@@ -57,6 +59,10 @@ def savunma_ayarla(net, cookies):
     net["web"].cmd("sysctl -w net.ipv4.tcp_syncookies=%d" % (1 if cookies else 0))
     net["web"].cmd("sysctl -w net.ipv4.tcp_max_syn_backlog=%d" % KUCUK_BACKLOG)
     net["web"].cmd("sysctl -w net.core.somaxconn=%d" % SOMAXCONN)
+    # Sunucu eski kullanıcıları hatırlamasın: cookies kapalıyken Linux kuyruğun son
+    # bölümünü daha önce bağlanmış IP'lere ayırır, saldırı onlara hiç dokunmaz.
+    # Cookies açık ve kapalı deneylerde aynıdır.
+    net["web"].cmd("sysctl -w net.ipv4.tcp_no_metrics_save=1")
 
 
 def syn_sayaclari(net):
@@ -147,6 +153,8 @@ def main():
         p.error("--hiz pozitif olmalı")
     if os.geteuid():
         sys.exit("sudo ile çalıştır: sudo python3 syn_deney.py")
+    if not os.path.exists(HPING):
+        sys.exit("hping3 yok. Kur: sudo apt install hping3")
 
     from mininet.clean import cleanup
     from mininet.log import setLogLevel
@@ -193,6 +201,9 @@ def main():
         time.sleep(max(0, saldiri_ani + SALDIRI_SURE - time.time()))
         tx_sonu = tx_paket(net, saldirganlar)
         saldiri_durdur(net, saldirganlar, saldiri)
+        if tx_sonu - tx_basi < EN_AZ_ORAN * a.hiz * SALDIRI_SURE:   # deneyler.csv'ye yazılmadan dur
+            raise RuntimeError("Saldırı çalışmadı: %d SYN gitti, istenen %d"
+                               % (tx_sonu - tx_basi, a.hiz * SALDIRI_SURE))
         sayac_sonu = syn_sayaclari(net)
         saldiri_sonu = time.time()
         print("  %d. sn: saldırı bitti" % (NORMAL_SURE + SALDIRI_SURE), flush=True)
