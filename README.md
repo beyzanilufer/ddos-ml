@@ -1,27 +1,84 @@
 # Ağ Ortamında Makine Öğrenmesi ile DoS/DDoS Saldırılarının Tespiti ve Engellenmesi
 
-Ağ trafiğindeki DoS/DDoS saldırılarını akış (flow) özelliklerinden LightGBM ile tespit eden ve bu modeli sanal bir ağ ortamında saldırıya karşı müdahale için kullanan dönem projesi.
+DoS/DDoS saldırısı bir ağı ne kadar bozuyor, makine öğrenmesiyle başlatılan müdahale normal kullanıcıyı ne kadar rahatlatıyor? Bu soruyu sanal bir ağda (Mininet) deneyerek yanıtlayan yüksek lisans ağ dersi projesi.
 
-**Ekip:** Sümeyye Elgin · Yeşim Arslan · Beyza Nilüfer Oskay
+**Ekip:**
+
+| | Saldırı | Müdahale | Ortak parça |
+|---|---|---|---|
+| Kişi 1: Sümeyye Elgin | HTTP flood | IP engelleme | Test ağı, normal trafik, ani yoğunluk |
+| Kişi 2: Beyza Nilüfer Oskay | SYN flood | SYN cookies | Ölçüm, grafik, Suricata, otomasyon |
+| Kişi 3: Yeşim Arslan | UDP flood | Hız sınırı | Özellikler, model, canlı tespit |
+
+```
+ k1..k10 (kullanıcılar) -- r1 --\
+ a1, a2  (saldırganlar) -- r2 ---- r4 ==[ 10 Mbit dar bağlantı ]== r5 -- web, dns, dosya
+ a3, a4  (saldırganlar) -- r3 --/  │
+                                   └─ model 5 saniyede bir karar verir; SALDIRI ise
+                                      çok bağlantı açan IP'ler burada engellenir
+```
 
 ---
 
-## Proje durumu
+## Hızlı başlangıç
 
-| Aşama | Durum |
+Ubuntu 24.04 gerekir (sanal makine olabilir). Ayrıntılı anlatım ve sorun giderme: [mininet/KURULUM.md](mininet/KURULUM.md)
+
+```bash
+git clone https://github.com/beyzanilufer/ddos-ml
+cd ddos-ml/mininet
+bash kurulum.sh                                       # 1. Mininet ve ağ programları
+python3 -m venv --system-site-packages ~/ddos-venv    # 2. Python ortamı
+~/ddos-venv/bin/pip install -r ../requirements.txt    # 3. kütüphaneler
+sudo python3 ag.py --kontrol                          # 4. "9/9 kontrol geçti" yazmalı
+sudo ~/ddos-venv/bin/python demo.py                   # 5. canlı ekran
+```
+
+Son komuttan sonra tarayıcıda http://127.0.0.1:8899/izleme.html açılır. Eğitilmiş model depoda hazırdır, yeniden eğitmek gerekmez.
+
+Ekranda engelleme **bilerek** yaklaşık 58. saniyeye kadar bekletilir ki saldırının etkisi görülebilsin. Tespit edilir edilmez engellemesi için komutun sonuna `--hemen` eklenir; asıl deneyler böyle çalışır.
+
+Saldırı programları yalnızca bu sanal ağın içinde kullanılmak içindir.
+
+Deney komutları ve çıktı dosyaları: [mininet/README.md](mininet/README.md)
+
+---
+
+## Proje durumu (2 Ocak 2027)
+
+| Parça | Durum |
 |---|---|
-| 1. Veri seti seçimi ve temizliği (CIC-IDS2017) | ✅ Tamamlandı |
-| 2. Model eğitimi ve çevrim dışı değerlendirme (LightGBM + Decision Tree) | ✅ Tamamlandı |
-| 3. Kayıtlı trafikle canlı tespit demosu | ✅ Çalışıyor |
-| 4. Günler arası genelleme testi (Çarşamba ile eğit → Cuma'da test et) ve eşik ayarı | 🔄 Devam ediyor |
-| 5. Canlı akış özelliği çıkarımı (CICFlowMeter uyumluluğu) | 🔄 Devam ediyor |
-| 6. Mininet ile sanal test ağı (kullanıcılar, saldırganlar, yönlendirici, web sunucusu, dar bağlantı) | ⏳ Planlandı |
-| 7. Saldırı senaryoları ve ağ ölçümleri (gecikme, paket kaybı, aktarım hızı, kuyruk) | ⏳ Planlandı |
-| 8. Müdahale karşılaştırması: müdahalesiz / basit kural / model | ⏳ Planlandı |
+| Mininet test ağı, normal trafik, ani yoğunluk | ✅ Hazır |
+| Tespit modeli (LightGBM, 5 sn'lik pencere) ve r4'te canlı karar | ✅ Hazır |
+| HTTP flood ve model kararıyla IP engelleme | ✅ Hazır |
+| SYN flood ve SYN cookies | ✅ Çalışıyor; model kararına bağlanması 🔄 |
+| Gecikme, kayıp, kuyruk ve işlemci ölçümü | ✅ HTTP ve saldırısız deneylerde |
+| Canlı izleme ekranı | ✅ Hazır |
+| Suricata ile karşılaştırma | 🔄 Kayıtlı SYN trafiğinde çalışıyor, canlı değil |
+| UDP flood ve hız sınırı | ⏳ Bekleniyor |
+| 130 deney ve istatistiksel analiz | ⏳ Bekleniyor |
 
 ---
 
-## İlk sonuçlar (Aşama 1–2)
+## Tespit modeli
+
+Model r4'ten geçen trafiği 5 saniyelik pencerelere böler ve 11 toplam değere bakar (paket, bayt, TCP/UDP/SYN/ACK sayıları ve oranları). CIC-IDS2017 ve CIC-DDoS2019 ile eğitildi; Mininet kayıtları eğitimde kullanılmadı.
+
+Hazır veri doğrulaması (`tespit/modeller/deney_5/`, karar eşiği 0,8):
+
+| Precision | Recall | F1 | Yanlış alarm oranı |
+|---|---|---|---|
+| 0,922 | 0,937 | 0,929 | %7,8 |
+
+Eşik de bu veriye bakılarak seçildiği için sonuç iyimser olabilir. Mininet'teki asıl sonuçlar deneyler bitince eklenecek.
+
+**Bilinen sınır:** pilot deneylerde model HTTP flood'un başını yakaladı, ama bağlantılar açık kaldığı için sonraki pencerelerin çoğuna NORMAL dedi. Engelleme ilk alarmla başladığı için pilotlarda bundan etkilenmedi.
+
+---
+
+## Önceki çalışma: 66 özellikli ilk model
+
+> Bu bölümdeki model (`src/`) canlı sistemde **kullanılmıyor**; karşılaştırma için duruyor.
 
 CIC-IDS2017'nin Çarşamba (DoS) ve Cuma öğleden sonra (DDoS) kayıtları kullanıldı.
 
@@ -49,11 +106,11 @@ CIC-IDS2017'nin Çarşamba (DoS) ve Cuma öğleden sonra (DDoS) kayıtları kull
   <img src="outputs/feature_importance.png" width="460">
 </p>
 
-> **Not:** Bu sonuçlar, eğitim ve testin aynı laboratuvar kayıtlarından rastgele ayrılmasıyla elde edildi, bu nedenle iyimserdir. Model test kümesindeki saldırı türlerini eğitimde de görmüş olur. Daha gerçekçi değerlendirme için günler arası test (Aşama 4) ve kendi test ağımızdaki deneyler (Aşama 6–8) yapılmaktadır.
+> **Not:** Bu sonuçlar, eğitim ve testin aynı laboratuvar kayıtlarından rastgele ayrılmasıyla elde edildi, bu nedenle iyimserdir. Model test kümesindeki saldırı türlerini eğitimde de görmüş olur. Bu yüzden canlı sistemde `tespit/` altındaki model kullanılıyor ve kendi test ağımızda sınanıyor.
 
 ---
 
-## Kurulum ve çalıştırma
+### İlk modeli yeniden eğitme
 
 ```bash
 pip install -r requirements.txt
@@ -71,7 +128,7 @@ cd src
 python train.py --data ../data --out ../outputs
 ```
 
-**Canlı tespit demosu** (kayıtlı trafiği canlıymış gibi oynatır):
+**Oynatma demosu** (kayıtlı trafiği canlıymış gibi oynatır; önce eğitim çalıştırılmalı):
 ```bash
 python live_detect.py --model ../outputs/lgbm_model.joblib --replay ../data/Friday-WorkingHours-Afternoon-DDos.pcap_ISCX.csv.gz
 ```
@@ -82,19 +139,19 @@ Windows'ta kısayol olarak `1_EGITIM.bat` ve `2_CANLI_DEMO.bat` dosyalarına çi
 
 ## Klasör yapısı
 
-```
-src/
-  features.py      Sütun adı eşleme (CIC-IDS2017 ↔ CICFlowMeter), etiket dönüşümü
-  train.py         Veri temizliği, eğitim/test ayrımı, modeller, grafikler
-  live_detect.py   Canlı/oynatma modunda tespit, alarm, isteğe bağlı iptables engelleme
-outputs/           Sonuç grafikleri, metrikler (results.json), sınıflandırma raporu
-data/              CIC-IDS2017 Çarşamba ve Cuma (DDoS) kayıtları, .csv.gz
-```
+| Klasör | İçeriği |
+|---|---|
+| [`mininet/`](mininet/README.md) | Test ağı, trafik, saldırılar, IP engelleme, ölçüm, canlı ekran |
+| [`tespit/`](tespit/README.md) | Veri hazırlama, model eğitimi, canlı karar, Mininet kayıtlarını puanlama. Kullanılan model: `modeller/final/` |
+| `analiz/` | Müdahale analizi (`as3_analiz.py`), son modelin özellik önemi (`ozellik_onemi.py`), eğitime Mininet kaydı karışmadığının denetimi (`egitim_denetimi.py`) |
+| `src/`, `outputs/` | 66 özellikli ilk model ve sonuçları |
+| `data/` | CIC-IDS2017 Çarşamba ve Cuma (DDoS) akış kayıtları, `.csv.gz` |
 
 ---
 
 ## Kaynaklar
 
 - I. Sharafaldin, A. H. Lashkari, A. A. Ghorbani, "Toward Generating a New Intrusion Detection Dataset and Intrusion Traffic Characterization," ICISSP, 2018.
+- I. Sharafaldin, A. H. Lashkari, S. Hakak, A. A. Ghorbani, "Developing Realistic Distributed Denial of Service (DDoS) Attack Dataset and Taxonomy," IEEE ICCST, 2019. (CIC-DDoS2019)
 - G. Engelen, V. Rimmer, W. Joosen, "Troubleshooting an Intrusion Detection Dataset: the CICIDS2017 Case Study," IEEE SPW, 2021.
 - G. Ke et al., "LightGBM: A Highly Efficient Gradient Boosting Decision Tree," NeurIPS, 2017.

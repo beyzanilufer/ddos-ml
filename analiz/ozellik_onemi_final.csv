@@ -1,0 +1,12 @@
+ozellik,gain,split
+syn_ratio,23.14,11.3
+ack_count,20.23,4.53
+ack_ratio,11.1,12.87
+udp_ratio,10.37,12.2
+avg_packet_size,8.13,14.43
+udp_count,7.86,9.77
+tcp_ratio,5.52,9.57
+byte_count,4.05,7.63
+packet_count,3.93,6.47
+syn_count,3.58,7.73
+tcp_count,2.08,3.5

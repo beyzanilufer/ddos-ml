@@ -4,9 +4,16 @@
   sudo python3 trafik.py normal      10 kullanıcı siteyi olağan hızda gezer
   sudo python3 trafik.py yogunluk    30 sn normal, 60 sn ani yoğunluk (20 kullanıcı), 30 sn normal
 
+Ani yoğunlukta (veya normalde) HTTP deneyindekiyle aynı savunmayı çalıştırmak için:
+  sudo ~/ddos-venv/bin/python trafik.py yogunluk --karar yok     model izler, engellemez
+  sudo ~/ddos-venv/bin/python trafik.py yogunluk --karar model   model kararıyla IP engelleme
+--karar verilmezse model hiç çalışmaz, yalnızca trafik kaydedilir.
+
 Her çalıştırma kayitlar/ altında yeni bir klasör açar:
   trafik.pcap    r4'te, dar bağlantıdan önce yakalanan paketler
   istekler.csv   her isteğin zamanı, süresi ve sonucu
+  gecikme.csv, kuyruk.csv, asama_ozet.csv   ağ ölçümü (ag_olcum.py)
+ve kayitlar/deneyler.csv'ye bir satır ekler (--rol pilotta "inceleme" kalır).
 
 Diğer script'ler (HTTP flood, deney otomasyonu) trafik_baslat() ve
 yakala() fonksiyonlarını buradan çağırabilir.
@@ -37,6 +44,9 @@ ALAN = "proje.test"
 # ------------------------------------------------------------
 
 ALANLAR = ["saniye", "kullanici", "islem", "sure_sn", "durum", "bayt"]
+# deneyler.csv sütunları (tespit/mininet_degerlendir.py bu sırayı bekler)
+DENEY_ALANLARI = ["dosya", "rol", "senaryo", "baslangic", "sure_sn",
+                  "saldiri_bas_sn", "saldiri_son_sn", "mudahale"]
 
 
 # ===== Tek bir kullanıcı (kendi Mininet cihazının içinde çalışır) =====
@@ -181,6 +191,20 @@ def yakalamayi_bitir(surecler, klasor):
     return kayip
 
 
+def deneyi_listele(klasor, rol, senaryo, basla, sure, mudahale="yok",
+                   saldiri_bas=None, saldiri_son=None):
+    """Biten kaydı kayitlar/deneyler.csv'ye ekler. Saatler deneyin sıfır anına göre."""
+    yol = os.path.join(os.path.dirname(klasor), "deneyler.csv")
+    yeni = not os.path.exists(yol)
+    with open(yol, "a", encoding="utf-8", newline="") as f:
+        yaz = csv.writer(f)
+        if yeni:
+            yaz.writerow(DENEY_ALANLARI)
+        yaz.writerow([f"{os.path.basename(klasor)}/trafik.pcap", rol, senaryo, f"{basla:.3f}", sure,
+                      *("" if s is None else f"{s:.2f}" for s in (saldiri_bas, saldiri_son)),
+                      mudahale])
+
+
 def sahibini_duzelt(yol):
     """sudo ile yazılan dosyalar normal kullanıcıya ait olsun."""
     uid, gid = os.environ.get("SUDO_UID"), os.environ.get("SUDO_GID")
@@ -188,11 +212,15 @@ def sahibini_duzelt(yol):
         subprocess.run(["chown", "-R", f"{uid}:{gid}", yol], check=False)
 
 
+def asamalari(senaryo, sure):
+    if senaryo == "yogunluk":
+        return [("önce", 0, YOGUN[0]), ("yoğunluk", *YOGUN), ("sonra", YOGUN[1], sure)]
+    return [("normal", 0, sure)]
+
+
 def ozet(istekler, senaryo, sure):
     """Aşama aşama istek sayısı, başarısız yüzdesi, süre ve hız."""
-    asamalar = [("normal", 0, sure)]
-    if senaryo == "yogunluk":
-        asamalar = [("önce", 0, YOGUN[0]), ("yoğunluk", *YOGUN), ("sonra", YOGUN[1], sure)]
+    asamalar = asamalari(senaryo, sure)
     print(f"\n{'Aşama':<10}{'İstek':>7}{'Başarısız':>11}{'Sayfa süresi':>14}{'Hız':>14}")
     for ad, bas, son in asamalar:
         grup = [i for i in istekler if bas <= float(i["saniye"]) < son]
@@ -211,7 +239,13 @@ def main():
     p.add_argument("--sure", type=int, default=SURE, help="saniye")
     p.add_argument("--tohum", type=int, default=1, help="aynı sayı, aynı kullanıcı davranışı")
     p.add_argument("--gecikmesiz", action="store_true", help="netem olmadan kur (yalnızca deneme)")
+    p.add_argument("--karar", choices=("yok", "model", "suricata"),
+                   help="savunmayı çalıştır (yok: model izler, engellemez)")
+    p.add_argument("--rol", choices=("inceleme", "kalibrasyon", "test"), default="inceleme",
+                   help="pilotlar inceleme, asıl deneyler test")
     a = p.parse_args()
+    if a.rol == "kalibrasyon" and a.senaryo != "normal":
+        sys.exit("Kalibrasyonda yalnızca normal kayıt kullanılır.")
     if os.geteuid():
         sys.exit(f"Başına sudo yazarak çalıştır: sudo python3 trafik.py {a.senaryo}")
     if a.senaryo == "yogunluk" and a.sure <= YOGUN[1]:
@@ -223,28 +257,57 @@ def main():
     from mininet.clean import cleanup
     from mininet.log import setLogLevel
     import ag
+    import ag_olcum
+    if a.karar:
+        try:
+            import engelleme
+        except ModuleNotFoundError as e:
+            sys.exit(f"{e.name} yok. Şununla çalıştır: sudo ~/ddos-venv/bin/python trafik.py")
+        engelleme.kaynak_kontrol(a.karar)
+        esik = engelleme.esik_oku()
 
     ana = os.path.join(os.path.dirname(os.path.abspath(__file__)), "kayitlar")
-    klasor = os.path.join(ana, f"{a.senaryo}_{time.strftime('%Y%m%d_%H%M%S')}")
+    klasor = os.path.join(ana, f"{a.senaryo}{'_' + a.karar if a.karar in ('model', 'suricata') else ''}_{time.strftime('%Y%m%d_%H%M%S')}")
     os.makedirs(klasor)
 
     setLogLevel("output")
     cleanup()
     print("Ağ kuruluyor...", flush=True)
     net = ag.agi_kur(KULLANICI[a.senaryo], not a.gecikmesiz)
+    savunma = olcum = None
     try:
         dinleyen = yakala(net, klasor)
-        basla = time.time() + 3           # bütün kullanıcılar açılana kadar pay
+        if a.karar:
+            savunma = engelleme.Savunma(net, klasor, a.sure + 30, esik, a.karar)
+            savunma.hazir_bekle()
+        olcum = ag_olcum.AgOlcum(net, klasor)
+        # 3 sn: bütün kullanıcılar açılsın. 0-5 sn rastgele: deney hep modelin 5 sn'lik
+        # penceresinin aynı yerinde başlamasın
+        basla = time.time() + 3 + random.SystemRandom().uniform(0, 5)
         surecler = trafik_baslat(net, a.senaryo, klasor, basla, a.sure, a.tohum)
         print(f"Kayıt başladı: {a.senaryo}, {a.sure} saniye. Bekle...", flush=True)
         time.sleep(max(0, basla + a.sure - time.time()))
+        if savunma:
+            time.sleep(1)                 # son pencerenin kararı da gelsin
+            savunma.bitir()
+        olcum.bitir()
         istekler = trafik_bitir(surecler, klasor)
         kayip = yakalamayi_bitir(dinleyen, klasor)
+        deneyi_listele(klasor, a.rol, {"yogunluk": "ani_yogunluk"}.get(a.senaryo, a.senaryo),
+                       basla, a.sure, a.karar or "yok")
     finally:
+        if savunma:
+            savunma.kapat()
+        if olcum:
+            olcum.kapat()
         ag.agi_kapat(net)
         sahibini_duzelt(ana)
 
     ozet(istekler, a.senaryo, a.sure)
+    if savunma:
+        savunma.kaydet(basla)
+    olcum.ozetle(basla, asamalari(a.senaryo, a.sure))
+    sahibini_duzelt(ana)
     boy = os.path.getsize(f"{klasor}/trafik.pcap") / 1e6
     print(f"\nKayıt: {klasor}  ({boy:.0f} MB, kaçan paket: {kayip})")
 
