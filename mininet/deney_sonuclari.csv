@@ -1,0 +1,10 @@
+Deney,Saldiri,Saldirgan,SYN cookies,Gecikme (ms),Paket kaybi (%),Aktarim (Mbit/s),Dusen istek,Basari
+Saldiri yok,yok,0,kapali,10.38,0,9.4,0,10/10
+SYN DoS savunmasiz,syn,1,kapali,10.14,0,6.9,17746,10/10
+SYN DoS cookies,syn,1,acik,10.16,0,6.9,0,10/10
+SYN DDoS savunmasiz,syn,4,kapali,10.16,0,6.6,19480,10/10
+SYN DDoS cookies,syn,4,acik,10.17,0,6.6,0,10/10
+UDP DoS,udp,1,kapali,125.3,80,-1,0,2/10
+UDP DDoS,udp,4,kapali,-1,100,-1,0,0/10
+HTTP DoS,http,1,kapali,116.46,20,7.6,21,10/10
+HTTP DDoS,http,4,kapali,113.47,30,7.4,435,6/10
