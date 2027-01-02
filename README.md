@@ -44,7 +44,7 @@ Deney komutları ve çıktı dosyaları: [mininet/README.md](mininet/README.md)
 
 ---
 
-## Proje durumu (2 Ocak 2027)
+## Proje durumu
 
 | Parça | Durum |
 |---|---|
@@ -54,13 +54,15 @@ Deney komutları ve çıktı dosyaları: [mininet/README.md](mininet/README.md)
 | SYN flood ve SYN cookies | ✅ Çalışıyor; model kararına bağlanması 🔄 |
 | Gecikme, kayıp, kuyruk ve işlemci ölçümü | ✅ HTTP ve saldırısız deneylerde |
 | Canlı izleme ekranı | ✅ Hazır |
-| Suricata ile karşılaştırma | 🔄 Kayıtlı SYN trafiğinde çalışıyor, canlı değil |
-| UDP flood ve hız sınırı | ⏳ Bekleniyor |
-| 130 deney ve istatistiksel analiz | ⏳ Bekleniyor |
+| Suricata ile karşılaştırma | Çevrimdışı AS2 kodu hazır. Ortak PCAP sonuçları bekleniyor. |
+| UDP doğrulaması ve hız sınırı | Hazır veride analiz tamamlandı. Canlı müdahale etkisi doğrulanmadı. |
+| Ortak deneyler ve istatistiksel analiz | Pilot kayıtları incelendi. Nihai sayı deney çizelgesiyle doğrulanacak. |
 
 ---
 
 ## Tespit modeli
+
+[Kurulum, ham veri bağlantıları ve AS2 karşılaştırması](tespit/README.md) için tespit kılavuzunu izleyin. Model kontrolü ve kayıtlı trafik analizi için Mininet kurulumu gerekmez.
 
 Model r4'ten geçen trafiği 5 saniyelik pencerelere böler ve 11 toplam değere bakar (paket, bayt, TCP/UDP/SYN/ACK sayıları ve oranları). CIC-IDS2017 ve CIC-DDoS2019 ile eğitildi; Mininet kayıtları eğitimde kullanılmadı.
 
@@ -72,7 +74,7 @@ Hazır veri doğrulaması (`tespit/modeller/deney_5/`, karar eşiği 0,8):
 
 Eşik de bu veriye bakılarak seçildiği için sonuç iyimser olabilir. Mininet'teki asıl sonuçlar deneyler bitince eklenecek.
 
-**Bilinen sınır:** pilot deneylerde model HTTP flood'un başını yakaladı, ama bağlantılar açık kaldığı için sonraki pencerelerin çoğuna NORMAL dedi. Engelleme ilk alarmla başladığı için pilotlarda bundan etkilenmedi.
+**Pilot bulgusu.** Model, müdahalesiz iki HTTP kaydında saldırının başladığı geçiş penceresinde alarm verdi. Tam saldırı pencerelerinin 2/22’sini yakaladı. Sabit zamanda IP engellemesi uygulanan kayıtlar ayrı değerlendirildi.
 
 ---
 
@@ -111,6 +113,8 @@ CIC-IDS2017'nin Çarşamba (DoS) ve Cuma öğleden sonra (DDoS) kayıtları kull
 ---
 
 ### İlk modeli yeniden eğitme
+
+Aşağıdaki adımlara proje kökünden başlayın.
 
 ```bash
 pip install -r requirements.txt
