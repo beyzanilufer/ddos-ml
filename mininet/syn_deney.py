@@ -1,169 +1,218 @@
 #!/usr/bin/env python3
-"""Kisi 2 - SYN flood deneyi (gercek saldirgan IP'leri ile).
+"""DoS/DDoS projesi - SYN flood deneyi ve SYN cookies savunması (Kişi 2)
 
-Uc durumu pes pese olcer ve karsilastirir:
-  1) Saldiri yok  (normal durum)
-  2) Saldiri var, savunma YOK  (SYN cookies kapali)
-  3) Saldiri var, SYN cookies ACIK  (muhdahale)
+Bir kayıt boyunca: 30 sn normal, 60 sn SYN flood, 30 sn toparlanma. Bu sırada
+10 normal kullanıcı siteyi gezer; onların gecikmesi, başarısı ve hızı ölçülür.
+Böylece "SYN flood normal kullanıcıyı ne kadar bozdu, SYN cookies ne kadar
+rahatlattı" sorusu tek kayıtta görülür.
 
-Saldirganlar GERCEK IP'leriyle (a1-a4) calisir; boylece hem IP engelleme
-olculebilir, hem DoS (1 saldirgan) / DDoS (4 saldirgan) ayrimi korunur.
+http_deney.py ile AYNI düzen ve AYNI çıktı dosyaları kullanılır; tek farkı
+saldırının TCP SYN seli olması ve savunmanın IP engelleme değil SYN cookies olması.
 
-Not: Gercek IP'yle saldirinin tutmasi icin saldirganin kendi RST paketlerini
-dusuruyoruz. Yoksa saldirgan, web'in SYN-ACK'ine RST atar, web yarim baglantiyi
-hemen kapatir ve kuyruk dolmaz. (Bunu syn_saldiri.pcap kaydinda gormustuk.)
+--hiz N: bütün saldırganların TOPLAM saniyede en çok N SYN paketi. Saldırganlara
+eşit bölünür (4 saldırgan, --hiz 8000: her biri 2000), böylece DoS ile DDoS'ta
+yük aynı kalır.
 
-Kullanim:
-  sudo python3 syn_deney.py            # DDoS: 4 saldirgan
-  sudo python3 syn_deney.py --dos      # DoS: tek saldirgan (a1)
+--karar yok (varsayılan): SYN cookies KAPALI, kuyruk küçük; saldırı kuyruğu doldurur.
+--karar cookies: SYN cookies AÇIK; çekirdek yarım bağlantıyı kuyruğa koymadan karşılar.
+
+Kullanımı:
+  sudo python3 syn_deney.py                    DoS (1 saldırgan), savunma yok
+  sudo python3 syn_deney.py --saldirgan 4      DDoS (4 saldırgan)
+  sudo python3 syn_deney.py --karar cookies    SYN cookies açık
+
+Kayıt kayitlar/ altına: trafik.pcap, istekler.csv (normal kullanıcılar),
+gecikme.csv, kuyruk.csv, asama_ozet.csv (ag_olcum.py), saldiri.json,
+syn_sayac.csv (sunucudaki SYN kuyruğu sayaçları) ve kayitlar/deneyler.csv'ye bir satır.
 """
+import argparse
+import csv
+import json
 import os
+import random
+import statistics
 import sys
 import time
 
-from mininet.clean import cleanup
+# Saldırgan cihazların adı ve IP'si (ag.py ile aynı)
+SALDIRGAN_IP = {"a1": "10.0.2.11", "a2": "10.0.2.12", "a3": "10.0.3.11", "a4": "10.0.3.12"}
+SIRA = ["a1", "a2", "a3", "a4"]            # DoS: yalnızca a1; DDoS: dördü
+NORMAL_SURE = 30
+SALDIRI_SURE = 60
+TOPARLANMA = 30
+HPING = "/usr/sbin/hping3"
+# Savunmasızken kuyruğun küçük olması saldırının kuyruğu doldurmasını sağlar.
+KUCUK_BACKLOG = 16
+SOMAXCONN = 128
+# İzlenen SYN kuyruğu sayaçları (nstat adları)
+SAYAC_ADLARI = ("TcpExtTCPReqQFullDrop", "TcpExtListenDrops", "TcpExtSyncookiesSent")
 
-from ag import agi_kur, agi_kapat, SUNUCULAR
 
-WEB = SUNUCULAR["web"]
-SALDIRGANLAR = ["a1", "a2", "a3", "a4"]
+def savunma_ayarla(net, cookies):
+    """web sunucusunda SYN cookies ve kuyruk ayarlarını yapar."""
+    net["web"].cmd("sysctl -w net.ipv4.tcp_syncookies=%d" % (1 if cookies else 0))
+    net["web"].cmd("sysctl -w net.ipv4.tcp_max_syn_backlog=%d" % KUCUK_BACKLOG)
+    net["web"].cmd("sysctl -w net.core.somaxconn=%d" % SOMAXCONN)
 
 
-def olcum(net, deneme=10, zaman=2):
-    """k1'den web sunucusuna 'deneme' kez baglan. Basari sayisi ve ort. sure."""
-    k1 = net["k1"]
-    basari = 0
-    sureler = []
-    for _ in range(deneme):
-        out = k1.cmd(
-            "curl -s -o /dev/null -w '%%{http_code} %%{time_total}' "
-            "--max-time %d http://%s/ 2>/dev/null" % (zaman, WEB)
-        ).strip()
-        p = out.split()
-        if len(p) == 2 and p[0] == "200":
-            basari += 1
+def syn_sayaclari(net):
+    """web sunucusundan TCP sayaçlarını okur (anlık, mutlak değer)."""
+    cikti = net["web"].cmd("nstat -az 2>/dev/null")
+    sayac = {}
+    for satir in cikti.splitlines():
+        parca = satir.split()
+        if len(parca) >= 2:
             try:
-                sureler.append(float(p[1]))
+                sayac[parca[0]] = int(parca[1])
             except ValueError:
                 pass
-    ort = sum(sureler) / len(sureler) if sureler else 0.0
-    return basari, deneme, ort
+    return sayac
 
 
-def kuyruk(net):
-    """Sunucuda yarim kalmis (SYN-RECV) baglantilari say."""
-    out = net["web"].cmd("ss -tan 2>/dev/null | grep -c SYN-RECV").strip()
-    try:
-        return int(out)
-    except ValueError:
-        return -1
+def saldiri_baslat(net, saldirganlar, hedef_ip, toplam_hiz):
+    """Her saldırganda hping3 SYN seli başlatır; toplam hızı eşit böler.
 
-
-def savunma(net, acik):
-    web = net["web"]
-    web.cmd("sysctl -w net.ipv4.tcp_syncookies=%d" % (1 if acik else 0))
-    # Kucuk kuyruk: saldiri onu tamamen doldurur, savunma yoksa kullanici giremez.
-    web.cmd("sysctl -w net.ipv4.tcp_max_syn_backlog=16")
-    web.cmd("sysctl -w net.core.somaxconn=128")
-
-
-def saldiri_baslat(net, saldirganlar, interval_us):
+    Saldırgan, sunucunun gönderdiği SYN-ACK'e kendi çekirdeği RST atıp yarım
+    bağlantıyı kapatmasın diye çıkan RST'leri düşürür (gerçek IP ile yapılan
+    saldırıda kuyruğun dolabilmesi için şart)."""
+    kisi_pps = max(1, toplam_hiz // len(saldirganlar))
+    aralik_us = max(1, 1_000_000 // kisi_pps)
     procs = []
-    for a in saldirganlar:
-        # Saldirgan kendi SYN-ACK'ine RST atmasin; RST'leri cikista dusur.
-        net[a].cmd("iptables -A OUTPUT -p tcp --tcp-flags RST RST -j DROP")
-        # --flood yerine kontrollu hiz: hatti tikamadan kuyrugu doldurmak icin.
-        # Boylece SYN cookies'in etkisi (kuyruk korumasi) net olculur.
-        p = net[a].popen("/usr/sbin/hping3 -S -p 80 -i u%d %s"
-                         % (interval_us, WEB), shell=True)
-        procs.append(p)
+    for ad in saldirganlar:
+        net[ad].cmd("iptables -A OUTPUT -p tcp --tcp-flags RST RST -j DROP")
+        procs.append(net[ad].popen(
+            "%s -S -p 80 -i u%d %s" % (HPING, aralik_us, hedef_ip), shell=True))
     return procs
 
 
 def saldiri_durdur(net, saldirganlar, procs):
-    for a in saldirganlar:
-        net[a].cmd("pkill -9 -f hping3")
-        net[a].cmd("iptables -D OUTPUT -p tcp --tcp-flags RST RST -j DROP "
-                   "2>/dev/null")
+    for ad in saldirganlar:
+        net[ad].cmd("pkill -9 -f hping3 2>/dev/null")
+        net[ad].cmd("iptables -D OUTPUT -p tcp --tcp-flags RST RST -j DROP 2>/dev/null")
     for p in procs:
         try:
             p.kill()
         except Exception:
             pass
-    time.sleep(1)
 
 
-def _say(dump, isim):
-    """nstat ciktisindan bir sayacin degerini al."""
-    for satir in dump.splitlines():
-        p = satir.split()
-        if p and p[0] == isim:
-            try:
-                return int(p[1])
-            except ValueError:
-                return 0
-    return 0
-
-
-def senaryo(net, ad, saldiri, defans_acik, saldirganlar, interval_us):
-    savunma(net, defans_acik)
-    web = net["web"]
-    procs = []
-    if saldiri:
-        procs = saldiri_baslat(net, saldirganlar, interval_us)
-        time.sleep(2)   # saldiri otursun
-
-    web.cmd("nstat >/dev/null 2>&1")   # sayac baslangici
-    time.sleep(2)                      # olcum penceresi
-    q = kuyruk(net) if saldiri else 0
-    dump = web.cmd("nstat 2>/dev/null")
-    dusen = _say(dump, "TcpExtTCPReqQFullDrop") + _say(dump, "TcpExtListenDrops")
-    cookie = _say(dump, "TcpExtSyncookiesSent")
-
-    basari, toplam, ort = olcum(net)
-    if saldiri:
-        saldiri_durdur(net, saldirganlar, procs)
-    print("%-30s | kuyruk:%4d | dusen istek:%6d | cookie:%6d | basari:%2d/%d"
-          % (ad, q, dusen, cookie, basari, toplam), flush=True)
-    time.sleep(2)
+def asama_ozeti(istekler, asamalar):
+    """Normal kullanıcıların aşama aşama durumunu ekrana basar (http_deney.py gibi)."""
+    print("\n%-12s%7s%11s%14s%14s" % ("Aşama", "İstek", "Başarısız", "Sayfa süresi", "Hız"))
+    for ad, bas, son in asamalar:
+        grup = [i for i in istekler if bas <= float(i["saniye"]) < son]
+        if not grup:
+            print("%-12s%7s%11s%14s%14s" % (ad, "0", "-", "-", "-"))
+            continue
+        kotu = sum(i["durum"] != "tamam" for i in grup) / len(grup) * 100
+        sayfa = [float(i["sure_sn"]) for i in grup if i["islem"] == "sayfa"]
+        ortanca = "%.2f sn" % statistics.median(sayfa) if sayfa else "-"
+        hiz = sum(int(i["bayt"]) for i in grup) * 8 / 1e6 / (son - bas)
+        print("%-12s%7d%11s%14s%7.1f Mbit/s"
+              % (ad, len(grup), "%" + format(kotu, ".1f"), ortanca, hiz))
 
 
 def main():
+    p = argparse.ArgumentParser(description="SYN flood deneyi ve SYN cookies savunması")
+    p.add_argument("--saldirgan", type=int, choices=(1, 4), default=1, help="1=DoS, 4=DDoS")
+    p.add_argument("--hiz", type=int, default=8000,
+                   help="toplam SYN paketi/sn (saldırganlara bölünür)")
+    p.add_argument("--karar", choices=("yok", "cookies"), default="yok",
+                   help="yok: SYN cookies kapalı; cookies: SYN cookies açık")
+    p.add_argument("--rol", choices=("inceleme", "test"), default="inceleme",
+                   help="pilotlar inceleme, asıl deneyler test")
+    p.add_argument("--tohum", type=int, default=1)
+    p.add_argument("--gecikmesiz", action="store_true", help="netem olmadan (yalnızca deneme)")
+    a = p.parse_args()
+    if a.hiz <= 0:
+        p.error("--hiz pozitif olmalı")
     if os.geteuid():
-        sys.exit("Basina sudo yaz: sudo python3 syn_deney.py")
-    dos = "--dos" in sys.argv
-    saldirganlar = ["a1"] if dos else SALDIRGANLAR
+        sys.exit("sudo ile çalıştır: sudo python3 syn_deney.py")
 
-    print("Yarim kalmis eski ag temizleniyor...", flush=True)
+    from mininet.clean import cleanup
+    from mininet.log import setLogLevel
+    import ag
+    import ag_olcum
+    import trafik
+
+    saldirganlar = SIRA[:a.saldirgan]
+    hedef = ag.SUNUCULAR["web"]
+    sure = NORMAL_SURE + SALDIRI_SURE + TOPARLANMA
+    tur = "DDoS" if a.saldirgan == 4 else "DoS"
+    etiket = "syn_%s_h%d%s" % (tur, a.hiz, "" if a.karar == "yok" else "_" + a.karar)
+
+    ana = os.path.join(os.path.dirname(os.path.abspath(__file__)), "kayitlar")
+    klasor = os.path.join(ana, "%s_%s" % (etiket, time.strftime("%Y%m%d_%H%M%S")))
+    os.makedirs(klasor)
+
+    setLogLevel("output")
     cleanup()
-    print("Ag kuruluyor (10-20 sn surebilir)...", flush=True)
-    net = agi_kur(kullanici=10, gecikme=False)
-
-    # Isinma: ARP tablolari dolsun ki ilk saldiri paketleri dusmesin
-    for ad in saldirganlar + ["k1"]:
-        net[ad].cmd("ping -c1 -W2 %s >/dev/null 2>&1" % WEB)
-
-    # Toplam ~8000 SYN/sn: 64'luk kuyrugu doldurmaya yeter ama 10 Mbit hatti
-    # tikamaz. DoS/DDoS karsilastirmasinda toplam hiz esit kalsin diye hizi
-    # saldirgan sayisina boluyoruz.
-    TOPLAM_PPS = 8000
-    interval_us = int(1_000_000 / (TOPLAM_PPS / len(saldirganlar)))
-
+    print("Ağ kuruluyor... (%s, hız %d, karar: %s)" % (tur, a.hiz, a.karar), flush=True)
+    net = ag.agi_kur(trafik.KULLANICI["normal"], not a.gecikmesiz)
+    olcum = None
+    sayac_basi = sayac_sonu = {}
     try:
-        baslik = "DoS (1 saldirgan)" if dos else "DDoS (4 saldirgan)"
-        print("\n============ SYN FLOOD DENEYI - %s ============\n" % baslik,
-              flush=True)
-        senaryo(net, "1) Saldiri YOK", False, False, saldirganlar, interval_us)
-        senaryo(net, "2) Saldiri VAR, savunma YOK", True, False, saldirganlar, interval_us)
-        senaryo(net, "3) Saldiri VAR, SYN cookies ACIK", True, True, saldirganlar, interval_us)
-        print("\nYorum:")
-        print(" - 2. satir (savunma yok): 'dusen istek' YUKSEK olmali. Yani")
-        print("   sunucu, kuyruk doldugu icin gelen baglanti isteklerini atiyor.")
-        print(" - 3. satir (SYN cookies): 'dusen istek' ~0, 'cookie' YUKSEK. Yani")
-        print("   sunucu istekleri atmak yerine cookie uretip hepsini karsiliyor.")
-        print("\nBittiginde ag kendiliginden kapanir.", flush=True)
+        # ARP/yol ısınması: ilk paketler kaybolmasın
+        for ad in saldirganlar + ["k1"]:
+            net[ad].cmd("ping -c1 -W2 %s >/dev/null 2>&1" % hedef)
+        savunma_ayarla(net, a.karar == "cookies")
+
+        dinleyen = trafik.yakala(net, klasor)
+        olcum = ag_olcum.AgOlcum(net, klasor)
+        basla = time.time() + 3 + random.uniform(0, 5)
+        kullanicilar = trafik.trafik_baslat(net, "normal", klasor, basla, sure, a.tohum)
+        print("Kayıt başladı: %d sn. Bekle..." % sure, flush=True)
+
+        time.sleep(max(0, basla + NORMAL_SURE - time.time()))
+        print("  %d. sn: %s SYN saldırısı başladı" % (NORMAL_SURE, tur), flush=True)
+        sayac_basi = syn_sayaclari(net)
+        saldiri_ani = time.time()
+        saldiri = saldiri_baslat(net, saldirganlar, hedef, a.hiz)
+
+        time.sleep(max(0, saldiri_ani + SALDIRI_SURE - time.time()))
+        saldiri_durdur(net, saldirganlar, saldiri)
+        sayac_sonu = syn_sayaclari(net)
+        saldiri_sonu = time.time()
+        print("  %d. sn: saldırı bitti" % (NORMAL_SURE + SALDIRI_SURE), flush=True)
+
+        time.sleep(max(0, basla + sure + 1 - time.time()))
+        olcum.bitir()
+        istekler = trafik.trafik_bitir(kullanicilar, klasor)
+        kayip = trafik.yakalamayi_bitir(dinleyen, klasor)
+        trafik.deneyi_listele(klasor, a.rol, "syn", basla, sure, a.karar,
+                              saldiri_ani - basla, saldiri_sonu - basla)
     finally:
-        agi_kapat(net)
+        if olcum:
+            olcum.kapat()
+        ag.agi_kapat(net)
+        trafik.sahibini_duzelt(ana)
+
+    # SYN kuyruğu sayaçları (savunmasızken dolar, cookies'te ~0)
+    fark = {k: sayac_sonu.get(k, 0) - sayac_basi.get(k, 0) for k in SAYAC_ADLARI}
+    dusen = fark["TcpExtTCPReqQFullDrop"] + fark["TcpExtListenDrops"]
+    cookie = fark["TcpExtSyncookiesSent"]
+    with open("%s/syn_sayac.csv" % klasor, "w", newline="") as f:
+        yaz = csv.writer(f)
+        yaz.writerow(["sayac", "deger"])
+        yaz.writerow(["dusen_istek", dusen])
+        yaz.writerow(["cookie_gonderilen", cookie])
+        for k in SAYAC_ADLARI:
+            yaz.writerow([k, fark[k]])
+    with open("%s/saldiri.json" % klasor, "w") as f:
+        json.dump({"saldiri": "syn", "saldirgan": a.saldirgan, "istenen_hiz": a.hiz,
+                   "tohum": a.tohum, "karar": a.karar,
+                   "dusen_istek": dusen, "cookie_gonderilen": cookie}, f, indent=2)
+
+    asamalar = [("normal", 0, NORMAL_SURE),
+                ("saldırı", NORMAL_SURE, NORMAL_SURE + SALDIRI_SURE),
+                ("toparlanma", NORMAL_SURE + SALDIRI_SURE, sure)]
+    asama_ozeti(istekler, asamalar)
+    print("\nSYN kuyruğu (saldırı aşaması): düşen istek = %d, gönderilen cookie = %d"
+          % (dusen, cookie))
+    olcum.ozetle(basla, asamalar)
+    trafik.sahibini_duzelt(ana)
+    boy = os.path.getsize("%s/trafik.pcap" % klasor) / 1e6
+    print("\nKayıt: %s  (%.0f MB, kaçan paket: %s)" % (klasor, boy, kayip))
 
 
 if __name__ == "__main__":
