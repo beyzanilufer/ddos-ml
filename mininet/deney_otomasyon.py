@@ -2,16 +2,21 @@
 """Kişi 2 - Ortak deney otomasyonu.
 
 Ortak deney planını RASTGELE sırayla çalıştırır. Kendisi ağ kurmaz, saldırı
-yapmaz; her deneyi ilgili HAZIR dosyayı (syn_deney.py / udp_deney.py /
-http_deney.py / trafik.py) bir alt süreç olarak çağırarak koşturur. Her deney
-kendi ağını kurar, ölçer, kapatır ve sonucunu kayitlar/deneyler.csv'ye ekler.
+yapmaz; her deneyi ilgili HAZIR dosyayı (syn_deney.py / http_deney.py /
+trafik.py) bir alt süreç olarak çağırarak koşturur. Her deney kendi ağını kurar,
+ölçer, kapatır ve sonucunu kayitlar/deneyler.csv'ye ekler.
 
-PLAN (toplam 90):
-  - Saldırılar (birer kez, tohum 1): 3 saldırı × DoS/DDoS × 5 hız × 2 karar = 60
+PLAN (toplam 70 - ekip kararı):
+  - Saldırılar (birer kez, tohum 1): 2 saldırı (SYN, HTTP) × DoS/DDoS × 5 hız × 2 karar = 40
   - Normal referans: trafik.py normal --karar yok, tohum 1-10            = 10
   - Ani yoğunluk:   trafik.py yogunluk --karar yok  (tohum 1-10)  +
                     trafik.py yogunluk --karar model (tohum 1-10)        = 20
   (--karar yazılmazsa model hiç çalışmaz; referanslarda bilerek yazıyoruz.)
+
+NOT: Canlı UDP deneyleri kapsamdan çıkarıldı (UDP tespiti CIC-DDoS2019 veri
+seti üzerinden ayrı değerlendiriliyor). UDP'yi tekrar canlı plana eklemek
+gerekirse SALDIRILAR'a "udp" satırını ve HIZLAR'a udp hızlarını ekleyip
+udp_deney.py'yi hazırlamak yeterli.
 
 Toplam hız DoS ve DDoS'ta eşittir (deney dosyaları --hiz'i saldırganlara böler).
 
@@ -39,13 +44,12 @@ ILERLEME = os.path.join(KAYITLAR, "otomasyon_ilerleme.csv")
 # Her saldırının hız basamakları (saldırı başına TOPLAM). Ekip onayladı.
 HIZLAR = {
     "http": [100, 200, 300, 400, 800],
-    "udp":  [100, 200, 300, 400, 800],
     "syn":  [2000, 4000, 6000, 8000, 12000],
 }
 # Her saldırının deney dosyası ve savunma ("karar") seçenekleri
+# (UDP kapsamdan çıkarıldı - veri setiyle ayrı değerlendiriliyor)
 SALDIRILAR = {
     "syn":  {"dosya": "syn_deney.py",  "kararlar": ["yok", "cookies"]},
-    "udp":  {"dosya": "udp_deney.py",  "kararlar": ["yok", "limit"]},
     "http": {"dosya": "http_deney.py", "kararlar": ["yok", "model"]},
 }
 REFERANS_TOHUM = range(1, 11)   # tohum 1-10
@@ -57,7 +61,7 @@ def python_yolu():
 
 
 def plan_olustur(saldiri_turleri, referans):
-    """(ad, komut) çiftlerinden oluşan deney planını üretir (90 deney)."""
+    """(ad, komut) çiftlerinden oluşan deney planını üretir (70 deney)."""
     py = python_yolu()
     trafik_py = os.path.join(BURADA, "trafik.py")
     plan = []
@@ -126,11 +130,11 @@ def main():
     if a.karisik:
         random.Random(a.karistirma_tohumu).shuffle(plan)
 
-    bitenler = set() if a.bastan else bitmis_deneyler()
-
     print("Toplam %d deney (plan). Biten: %d, kalan: %d. Sıra: %s."
-          % (len(plan), len(bitenler), len(plan) - len(bitenler),
+          % (len(plan), len(bitmis_deneyler()) if not a.bastan else 0,
+             len(plan) - (len(bitmis_deneyler()) if not a.bastan else 0),
              "rastgele" if a.karisik else "plandaki gibi"))
+    bitenler = set() if a.bastan else bitmis_deneyler()
     for i, (ad, _) in enumerate(plan, 1):
         isaret = "[bitti]" if ad in bitenler else "       "
         print("  %3d. %s %s" % (i, isaret, ad))
